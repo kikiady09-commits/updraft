@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>UPDRAFT — a voxel sandbox with inverted gravity</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #0b1220;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color: #eaf2ff; -webkit-font-smoothing: antialiased;
+  }
+  #app { position: fixed; inset: 0; }
+  #app canvas { display: block; }
+
+  /* ------------------------------------------------------------ HUD */
+  #hud { position: fixed; inset: 0; pointer-events: none; user-select: none; }
+
+  #crosshair {
+    position: absolute; left: 50%; top: 50%; width: 18px; height: 18px;
+    margin: -9px 0 0 -9px; opacity: .85; mix-blend-mode: difference;
+  }
+  #crosshair::before, #crosshair::after { content: ""; position: absolute; background: #fff; }
+  #crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
+  #crosshair::after  { top: 8px; left: 0; height: 2px; width: 18px; }
+
+  .panel {
+    padding: 9px 13px; border-radius: 9px;
+    background: rgba(10, 18, 32, .56); border: 1px solid rgba(140, 180, 230, .18);
+    backdrop-filter: blur(7px);
+  }
+
+  #topbar {
+    position: absolute; left: 16px; right: 16px; top: 16px;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+  }
+
+  #goalPanel { min-width: 168px; }
+  #goalPanel .label {
+    font-size: 10px; letter-spacing: .24em; text-transform: uppercase; color: #7fa8d6;
+  }
+  #goalPanel .big { margin-top: 3px; font-size: 20px; font-weight: 700; line-height: 1; }
+  #goalPanel .big span { font-size: 11px; font-weight: 400; color: #8ea6c2; margin-left: 5px; }
+  .bar {
+    height: 4px; margin-top: 8px; border-radius: 99px; overflow: hidden;
+    background: rgba(120, 160, 210, .22);
+  }
+  .bar i {
+    display: block; height: 100%; width: 0%; border-radius: 99px;
+    background: linear-gradient(90deg, #7fd4ff, #b6ffd8);
+    transition: width .18s ease;
+  }
+
+  #statsPanel {
+    font-size: 11px; letter-spacing: .04em; color: #9db9d6;
+    display: flex; gap: 13px; white-space: nowrap;
+  }
+  #statsPanel b { color: #eaf4ff; font-weight: 600; }
+
+  #hint {
+    position: absolute; left: 16px; bottom: 18px; width: 246px;
+    font-size: 10.5px; color: #9db9d6; line-height: 1.85;
+  }
+  #hint kbd {
+    font: inherit; font-size: 9.5px; padding: 2px 5px; border-radius: 4px;
+    background: rgba(130, 175, 235, .14);
+    border: 1px solid rgba(150, 190, 240, .28); color: #dbe9fa;
+  }
+
+  /* --------------------------------------------------------- hotbar */
+  #hotbar {
+    position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%);
+    display: flex; gap: 8px;
+  }
+  .slot {
+    position: relative; width: 82px; padding: 9px 9px 8px; border-radius: 10px;
+    background: rgba(10, 18, 32, .6); border: 1px solid rgba(140, 180, 230, .18);
+    text-align: center; transition: border-color .12s ease, background .12s ease, transform .12s ease;
+  }
+  .slot.sel {
+    border-color: #8fd0ff; background: rgba(28, 56, 94, .7);
+    box-shadow: 0 0 0 1px rgba(143, 208, 255, .5), 0 10px 26px -14px rgba(143, 208, 255, .9);
+    transform: translateY(-2px);
+  }
+  .slot .sw { height: 15px; border-radius: 4px; margin-bottom: 6px; box-shadow: inset 0 1px 0 rgba(255,255,255,.18); }
+  .slot .nm { font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: #d6e6f8; }
+  .slot .ct { font-size: 10.5px; color: #8fb4d8; margin-top: 2px; }
+  .slot .kk {
+    position: absolute; top: 4px; left: 6px; font-size: 9px; color: #7e99b8;
+  }
+  .slot.empty .ct { color: #6a7f97; }
+
+  /* ---------------------------------------------------------- toast */
+  #toast {
+    position: absolute; left: 50%; bottom: 118px; transform: translate(-50%, 8px);
+    padding: 9px 16px; border-radius: 8px; font-size: 12px; color: #dbe9fa;
+    background: rgba(8, 14, 24, .84); border: 1px solid rgba(140, 180, 230, .26);
+    opacity: 0; transition: opacity .18s ease, transform .18s ease; white-space: nowrap;
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  /* -------------------------------------------------------- overlays */
+  #overlay, #endcard {
+    position: fixed; inset: 0; display: grid; place-items: center; z-index: 3;
+    background:
+      radial-gradient(120% 90% at 50% 0%, rgba(30, 62, 104, .92), rgba(7, 11, 20, .97) 70%),
+      #070b14;
+    transition: opacity .18s ease;
+  }
+  #overlay.hidden, #endcard.hidden { opacity: 0; pointer-events: none; visibility: hidden; }
+
+  .card {
+    width: min(580px, calc(100vw - 40px));
+    max-height: calc(100vh - 40px); overflow: auto;
+    padding: 32px 34px 26px; border-radius: 18px;
+    background: linear-gradient(180deg, rgba(19, 30, 50, .93), rgba(11, 17, 29, .94));
+    border: 1px solid rgba(122, 173, 236, .22);
+    box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .9), inset 0 1px 0 rgba(255, 255, 255, .06);
+  }
+  .eyebrow { font-size: 10.5px; letter-spacing: .3em; text-transform: uppercase; color: #74a6e0; margin: 0 0 10px; }
+  h1, h2 {
+    margin: 0; font-size: clamp(32px, 6.4vw, 50px); line-height: .97; letter-spacing: .055em;
+    font-weight: 700; background: linear-gradient(180deg, #ffffff, #93bdec);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .sub { margin: 14px 0 0; color: #a8bfd8; font-size: 13px; line-height: 1.7; }
+  .sub em { color: #d8e9fb; font-style: normal; }
+
+  .keys {
+    display: grid; grid-template-columns: auto 1fr; gap: 7px 16px;
+    margin: 22px 0 0; padding: 18px 0 0;
+    border-top: 1px solid rgba(130, 170, 220, .14);
+    font-size: 12.5px; color: #c6d8ec;
+  }
+  .keys kbd {
+    display: inline-block; min-width: 19px; padding: 3px 6px; margin-right: 3px; text-align: center;
+    font: inherit; font-size: 10px; color: #e9f3ff;
+    background: rgba(130, 175, 235, .13);
+    border: 1px solid rgba(150, 190, 240, .3);
+    border-bottom-width: 2px; border-radius: 5px;
+  }
+
+  button.big {
+    margin-top: 24px; width: 100%; padding: 14px 20px; cursor: pointer;
+    font: inherit; font-size: 12.5px; letter-spacing: .18em; text-transform: uppercase;
+    color: #07101e; font-weight: 700;
+    background: linear-gradient(180deg, #b9e2ff, #6cb2ea);
+    border: 0; border-radius: 11px;
+    box-shadow: 0 10px 30px -12px rgba(108, 178, 234, .8);
+    transition: transform .12s ease, filter .12s ease;
+  }
+  button.big:hover { transform: translateY(-1px); filter: brightness(1.06); }
+  button.big:active { transform: translateY(1px); }
+
+  .foot { margin: 15px 0 0; text-align: center; font-size: 10.5px; color: #6d84a0; line-height: 1.7; }
+
+  #endStats {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 22px 0 0;
+  }
+  #endStats div {
+    padding: 12px; border-radius: 10px; text-align: center;
+    background: rgba(120, 165, 220, .08); border: 1px solid rgba(140, 180, 230, .16);
+  }
+  #endStats span { display: block; font-size: 9.5px; letter-spacing: .18em; text-transform: uppercase; color: #7fa8d6; }
+  #endStats b { display: block; margin-top: 6px; font-size: 19px; color: #eaf4ff; }
+</style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <div id="hud">
+    <div id="crosshair"></div>
+
+    <div id="topbar">
+      <div class="panel" id="goalPanel">
+        <div class="label">Skyline</div>
+        <div class="big"><b id="goalText">0</b><span id="goalMax">/ 5</span></div>
+        <div class="bar"><i id="goalBar"></i></div>
+      </div>
+      <div class="panel" id="statsPanel">
+        <span>mined <b id="minedText">0</b></span>
+        <span>placed <b id="placedText">0</b></span>
+        <span>falls <b id="fallsText">0</b></span>
+        <span><b id="timeText">0:00</b></span>
+      </div>
+    </div>
+
+    <div id="hotbar"></div>
+
+    <div id="hint" class="panel">
+      <kbd>LMB</kbd> break a block &middot; <kbd>RMB</kbd> drop one from the sky<br />
+      <kbd>1</kbd>&ndash;<kbd>4</kbd> pick block &middot; <kbd>R</kbd> restart &middot; <kbd>Esc</kbd> release mouse
+    </div>
+
+    <div id="toast"></div>
+  </div>
+
+  <div id="overlay">
+    <div class="card">
+      <p class="eyebrow">A voxel sandbox with inverted gravity</p>
+      <h1>UPDRAFT</h1>
+      <p class="sub">
+        In this world nothing loose falls <em>down</em>. Break a block and it lifts off the ground,
+        hangs in the sky and waits for you. Every block you want back has to be
+        <em>dropped from above</em> and allowed to land where you aim it.
+        Building here means raining your own terrain down onto the world.
+      </p>
+      <p class="sub">
+        Your goal is the skyline: stack five blocks of your own above the ground you start on &mdash; higher than any jump can carry you.
+      </p>
+      <div class="keys">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Walk &middot; <kbd>Shift</kbd> sprint &middot; <kbd>Space</kbd> jump</span>
+        <span><kbd>Mouse</kbd></span><span>Look around</span>
+        <span><kbd>LMB</kbd></span><span>Break a block &mdash; it floats up into your sky</span>
+        <span><kbd>RMB</kbd></span><span>Drop a block from the sky onto what you're aiming at</span>
+        <span><kbd>1</kbd>&ndash;<kbd>4</kbd></span><span>Choose block type</span>
+        <span><kbd>R</kbd></span><span>Restart</span>
+      </div>
+      <button class="big" id="startBtn">Click to play</button>
+      <p class="foot">Runs on three.js. Blocks, colours, textures and code are all original.</p>
+    </div>
+  </div>
+
+  <div id="endcard" class="hidden">
+    <div class="card">
+      <p class="eyebrow">Run complete</p>
+      <h2>SKYLINE REACHED</h2>
+      <p class="sub">You planted a block above the reach of a jump &mdash; with blocks the sky handed back to you.</p>
+      <div id="endStats">
+        <div><span>Time</span><b id="endTime">0:00</b></div>
+        <div><span>Blocks mined</span><b id="endMined">0</b></div>
+        <div><span>Blocks placed</span><b id="endPlaced">0</b></div>
+      </div>
+      <button class="big" id="againBtn">Play again</button>
+    </div>
+  </div>
+
+  <script src="vendor/three.min.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
